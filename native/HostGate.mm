@@ -36,7 +36,7 @@ static GameState gameState = GameState::Ready;
 static UIWindow *gameWindow;
 static void (*audioInterruption)(id,SEL,NSNotification *);
 static InitHost initHost;
-static Command beginDownload, beginImport, beginModImport, beginSnapshotImport;
+static Command beginDownload, beginImport, beginModImport, beginSnapshotImport, installWorkshopItem;
 static Reply reply;
 static Simple browseVersions, browseProfiles, browseSnapshots, browseWebDav, browseSteamCloud, browseMods, browseWorkshop, browseNexus,
     browseLaunchOptions, cancelOperation, prepareGame, prepareSafeGame, signInSteam, forgetSession;
@@ -73,6 +73,7 @@ static NSString *startManagedLauncher(NSString *library, NSString *managed, NSSt
         {"BrowseMods", (void **)&browseMods},
         {"BeginModImport", (void **)&beginModImport},
         {"BrowseWorkshop", (void **)&browseWorkshop},
+        {"InstallWorkshopItem", (void **)&installWorkshopItem},
         {"BrowseNexus", (void **)&browseNexus},
         {"BrowseLaunchOptions", (void **)&browseLaunchOptions},
         {"BeginGameBackgroundSync", (void **)&beginGameBackgroundSync},
@@ -270,6 +271,7 @@ static BOOL workshopImageURL(NSURL *url) {
 @end
 
 #include "LauncherWorkshop.mm"
+#include "LauncherWorkshopWeb.mm"
 #include "LauncherInstalledMods.mm"
 #include "LauncherGameKeys.mm"
 
@@ -363,6 +365,7 @@ __attribute__((visibility("default")))
 @property(nonatomic,strong) UIViewController *prompt;
 @property(nonatomic,strong) UIScrollView *launcherScroll;
 @property(nonatomic,strong) LauncherWorkshop *workshopPane;
+@property(nonatomic,strong) LauncherWorkshopWeb *workshopWebPane;
 @property(nonatomic,strong) LauncherInstalledMods *installedModsPane;
 @property(nonatomic,assign) BOOL leavingPane;
 @property(nonatomic,strong) NSURL *scopedArchive;
@@ -643,7 +646,7 @@ extern "C" __attribute__((visibility("default"),used)) void sts2_game_keyboard_r
     self.mods=[self button:@"Installed mods" action:@selector(modsPressed)];
     self.importMod=[self button:@"Import mod archive" action:@selector(importModPressed)];
     self.workshop=[self button:@"Steam Workshop" action:@selector(workshopPressed)];
-    UIButton *workshopWebsite=[self button:@"Open Workshop in browser" action:@selector(workshopWebsitePressed)];
+    UIButton *workshopWebsite=[self button:@"Browse Workshop website" action:@selector(workshopWebsitePressed)];
     self.nexus=[self button:@"Nexus Mods" action:@selector(nexusPressed)];
     UIButton *nexusWebsite=[self button:@"Open Nexus Mods in browser" action:@selector(nexusWebsitePressed)];
     self.diagnostics=[self button:@"View logs" action:@selector(logPressed)];
@@ -800,6 +803,7 @@ extern "C" __attribute__((visibility("default"),used)) void sts2_game_keyboard_r
     self.shownPromptId=0;
     if(self.prompt){[self.prompt dismissViewControllerAnimated:YES completion:nil];self.prompt=nil;}
     if(self.workshopPane)[self.workshopPane showStatus:message progress:total>0?done/total:-1 busy:!idle];
+    if(self.workshopWebPane)[self.workshopWebPane showStatus:message busy:!idle];
     if(self.installedModsPane)[self.installedModsPane showStatus:message];
     if([stage isEqual:@"ready"] && gameState==GameState::Ready){
         if(self.application.applicationState!=UIApplicationStateActive)return;
@@ -1035,8 +1039,32 @@ extern "C" __attribute__((visibility("default"),used)) void sts2_game_keyboard_r
     [self presentViewController:navigation animated:YES completion:nil];
 }
 - (void)workshopWebsitePressed {
-    NSURL *url=[NSURL URLWithString:@"https://steamcommunity.com/app/2868840/workshop/"];
-    [self.application openURL:url options:@{} completionHandler:nil];
+    [self.view endEditing:YES];
+    if(self.workshopWebPane)return;
+    LauncherWorkshopWeb *pane=[LauncherWorkshopWeb new];
+    __weak LauncherGate *weakGate=self;
+    pane.close=^{[weakGate closeWorkshopWeb];};
+    pane.install=^BOOL(NSString *itemId){
+        LauncherGate *gate=weakGate;
+        if(!gate)return NO;
+        int result=installWorkshopItem(itemId.UTF8String);
+        if(result==-1)[gate showError:@"Another operation is active. Wait for it to finish, then try again."];
+        return result==0;
+    };
+    self.workshopWebPane=pane;
+    [self attachPane:pane];
+}
+- (void)closeWorkshopWeb {
+    LauncherWorkshopWeb *pane=self.workshopWebPane;
+    if(!pane)return;
+    // Leaving the website does not cancel an install it started; its progress
+    // continues on the launcher screen.
+    [pane.view endEditing:YES];
+    [pane willMoveToParentViewController:nil];
+    [pane.view removeFromSuperview];
+    [pane removeFromParentViewController];
+    self.launcherScroll.hidden=NO;
+    self.workshopWebPane=nil;
 }
 - (void)importModPressed {
     [self selectArchive:ArchivePicker::Mod];

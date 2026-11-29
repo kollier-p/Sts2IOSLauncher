@@ -1022,6 +1022,24 @@ public static class Entry
     public static int BrowseWorkshop() => Start("Steam Workshop", new("mods", "Opening Steam Workshop…"),
         BrowseWorkshopAsync) ? 0 : -1;
 
+    // The embedded Workshop website hands over the item of a Subscribe button.
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    public static int InstallWorkshopItem(nint itemId)
+    {
+        if (WorkshopFiles.ParseId(Str(itemId)) is not ulong id) return -2;
+        return Start("Steam Workshop item", new("mods", "Reading Workshop item…"), async (_, ct) =>
+        {
+            using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromMinutes(2) };
+            try { return await OpenWorkshopItemAsync(new WorkshopFiles(http), id, ct); }
+            catch (Exception error) when (error is InvalidDataException or IOException or HttpRequestException or
+                TimeoutException or UnauthorizedAccessException or NotSupportedException or BadImageFormatException or JsonException)
+            {
+                HostDiagnostics.Error($"Workshop item {id}", error);
+                return new("error", error is InvalidDataException ? WorkshopDataError(error) : "Steam could not complete this Workshop request. Try again.");
+            }
+        }) ? 0 : -1;
+    }
+
     static string? workshopSection;
     static readonly Choice[] WorkshopSections =
             [new("popular", "Popular", ""),
