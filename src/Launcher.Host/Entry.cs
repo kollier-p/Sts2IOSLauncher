@@ -816,7 +816,10 @@ public static class Entry
         }
         Publish(new("mods", "Installing mod package…"));
         var installed = library.Install(incoming, previous is not null, ct);
-        return new("idle", $"Installed {installed.Label}.");
+        var shared = library.SharedModuleNotes;
+        if (shared.Count > 0) HostDiagnostics.Stage($"mod {installed.Label} shares modules: {string.Join("; ", shared)}");
+        return new("idle", shared.Count == 0 ? $"Installed {installed.Label}." :
+            $"Installed {installed.Label}. Shared modules load once: {string.Join("; ", shared)}.");
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]

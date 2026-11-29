@@ -211,6 +211,9 @@ public sealed class ModLibrary(string activeDirectory)
         return Match(import, ReadInstalled());
     }
 
+    // What the last Install did with modules that another package also provides.
+    public IReadOnlyList<string> SharedModuleNotes { get; private set; } = [];
+
     public InstalledMod Install(PreparedImport import, bool replace, CancellationToken ct)
     {
         using var operation = Lock();
@@ -219,8 +222,10 @@ public sealed class ModLibrary(string activeDirectory)
         if (Path.GetDirectoryName(import.DirectoryPath) != Parent ||
             !Path.GetFileName(import.DirectoryPath).StartsWith(".mod-stage-", StringComparison.Ordinal))
             throw new InvalidDataException("The staging directory belongs to another profile.");
-        var previous = Match(import, ReadInstalled());
+        var installed = ReadInstalled();
+        var previous = Match(import, installed);
         if (previous is not null && !replace) throw new InvalidOperationException("Confirm replacement of the installed mod.");
+        var shared = SharedModules(import, installed, previous);
         var key = previous?.Key ?? Guid.NewGuid().ToString("N");
         var enabled = previous?.Enabled ?? true;
         var result = new InstalledMod(key, import.Label, import.ModuleIds.ToArray(), enabled, import.Workshop, import.Modules,
@@ -233,6 +238,22 @@ public sealed class ModLibrary(string activeDirectory)
             foreach (var module in import.Modules.Where(module => disabled.Contains(module.Id)))
                 SetModuleEnabled(import.DirectoryPath, module, false);
         }
+        var notes = new List<string>();
+        foreach (var (package, current, incoming) in shared)
+        {
+            if (ModuleEnabled(import.DirectoryPath, incoming) != true) continue;
+            if (NewerVersion(incoming.Version, current.Version))
+            {
+                SetModuleEnabled(Location(package.Key, package.Enabled), current, false);
+                notes.Add($"{incoming.Id} {incoming.Version} replaces the copy in {package.DisplayLabel}");
+            }
+            else
+            {
+                SetModuleEnabled(import.DirectoryPath, incoming, false);
+                notes.Add($"{incoming.Id} stays loaded from {package.DisplayLabel}");
+            }
+        }
+        SharedModuleNotes = notes;
         WriteReceipt(import.DirectoryPath, result);
         Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
         ct.ThrowIfCancellationRequested();
@@ -471,24 +492,53 @@ public sealed class ModLibrary(string activeDirectory)
     InstalledMod Get(string key) => ReadInstalled().SingleOrDefault(mod => mod.Key == key)
         ?? throw new InvalidDataException("The installed mod package was not found.");
 
+    // A package being replaced: the same Workshop item, or the only package with
+    // exactly the incoming module set. Other packages may share modules with the
+    // import; Install keeps one enabled copy of each shared module.
     static InstalledMod? Match(PreparedImport import, IReadOnlyList<InstalledMod> installed)
     {
         var incoming = new HashSet<string>(import.ModuleIds, StringComparer.OrdinalIgnoreCase);
         var workshop = import.Workshop is { } origin ? installed.SingleOrDefault(mod => mod.Workshop is { } old &&
             old.ItemId == origin.ItemId && old.Branch.Equals(origin.Branch, StringComparison.OrdinalIgnoreCase)) : null;
+        if (workshop is not null) return workshop;
         var matches = installed.Where(mod => mod.ModuleIds.Any(incoming.Contains)).ToArray();
-        if (workshop is null && import.Workshop is { } incomingOrigin && matches is [var overlap] &&
-            overlap.Workshop?.ItemId == incomingOrigin.ItemId) workshop = overlap;
-        if (workshop is not null)
+        if (import.Workshop is { } incomingOrigin && matches.SingleOrDefault(mod => mod.Workshop?.ItemId == incomingOrigin.ItemId) is { } item)
+            return item;
+        var exact = matches.Where(mod => incoming.SetEquals(mod.ModuleIds) &&
+            (mod.Workshop is null || import.Workshop is null)).ToArray();
+        return exact is [var only] ? only : null;
+    }
+
+    // Modules of the import that other installed packages also provide in an
+    // enabled copy. Archives often bundle a library that is installed on its own.
+    IReadOnlyList<(InstalledMod Package, ModModule Installed, ModModule Incoming)> SharedModules(PreparedImport import,
+        IReadOnlyList<InstalledMod> installed, InstalledMod? previous)
+    {
+        var result = new List<(InstalledMod, ModModule, ModModule)>();
+        foreach (var package in installed)
         {
-            if (matches.Any(mod => mod.Key != workshop.Key))
-                throw new InvalidDataException("The Workshop update overlaps another installed package.");
-            return workshop;
+            if (package.Key == previous?.Key || package.Modules is null) continue;
+            var root = Location(package.Key, package.Enabled);
+            foreach (var module in package.Modules)
+            {
+                if (ModuleEnabled(root, module) != true) continue;
+                var incoming = import.Modules.FirstOrDefault(item => item.Id.Equals(module.Id, StringComparison.OrdinalIgnoreCase));
+                if (incoming is not null && ModuleEnabled(import.DirectoryPath, incoming) == true) result.Add((package, module, incoming));
+            }
         }
-        if (matches.Length == 0) return null;
-        if (matches.Length != 1 || !incoming.SetEquals(matches[0].ModuleIds))
-            throw new InvalidDataException("The archive overlaps multiple installed mod packages or changes their membership.");
-        return matches[0];
+        return result;
+    }
+
+    public static bool NewerVersion(string candidate, string current) =>
+        ParseVersion(candidate) is { } a && ParseVersion(current) is { } b && a > b;
+
+    static Version? ParseVersion(string value)
+    {
+        var text = value.Trim().TrimStart('v', 'V');
+        var core = new string(text.TakeWhile(c => char.IsAsciiDigit(c) || c == '.').ToArray()).Trim('.');
+        if (core.Length == 0) return null;
+        if (!core.Contains('.')) core += ".0";
+        return Version.TryParse(core, out var version) ? version : null;
     }
 
     IReadOnlyList<InstalledMod> ReadInstalled()

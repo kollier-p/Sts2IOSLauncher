@@ -458,6 +458,47 @@ try
         "Interrupted preset application resumes and restores package and module choices");
     mods.Remove(installedMod.Key);
     Assert(mods.List().Count == 0, "Managed mod removal clears its install directory");
+    string CreateBundleZip(string name, params (string Id, string Version)[] modules)
+    {
+        var path = Path.Combine(root, name + ".zip");
+        using var zip = ZipFile.Open(path, ZipArchiveMode.Create);
+        foreach (var (id, version) in modules)
+        {
+            using (var manifest = new StreamWriter(zip.CreateEntry(id + "/" + id + ".json").Open()))
+                manifest.Write(System.Text.Json.JsonSerializer.Serialize(new { id, version }));
+            using var pack = zip.CreateEntry(id + "/" + id + ".pck").Open();
+            pack.Write("GDPC"u8);
+        }
+        return path;
+    }
+    using (var library = mods.PrepareArchiveAsync(CreateBundleZip("Library", ("SharedLib", "1.2")), CancellationToken.None).GetAwaiter().GetResult())
+        mods.Install(library, replace: false, CancellationToken.None);
+    var libraryKey = mods.List().Single().Key;
+    InstalledMod bundled;
+    using (var bundle = mods.PrepareArchiveAsync(CreateBundleZip("Bundle", ("BundleMain", "1.0"), ("SharedLib", "1.1")),
+        CancellationToken.None).GetAwaiter().GetResult())
+    {
+        Assert(mods.Replacement(bundle) is null, "An archive that bundles an installed library is a new package");
+        bundled = mods.Install(bundle, replace: false, CancellationToken.None);
+    }
+    Assert(mods.List().Count == 2 && mods.Modules(bundled.Key).Single(module => module.Module.Id == "SharedLib").Enabled == false &&
+        mods.Modules(libraryKey).Single().Enabled == true && mods.Modules(bundled.Key).Single(module => module.Module.Id == "BundleMain").Enabled == true,
+        "An older bundled copy of an installed module is installed disabled");
+    using (var newer = mods.PrepareArchiveAsync(CreateBundleZip("Newer bundle", ("OtherMain", "1.0"), ("SharedLib", "2.0")),
+        CancellationToken.None).GetAwaiter().GetResult())
+    {
+        var other = mods.Install(newer, replace: false, CancellationToken.None);
+        Assert(mods.Modules(other.Key).Single(module => module.Module.Id == "SharedLib").Enabled == true &&
+            mods.Modules(libraryKey).Single().Enabled == false && mods.SharedModuleNotes.Count == 1,
+            "A newer bundled copy of a shared module replaces the enabled copy");
+        mods.Remove(other.Key);
+    }
+    using (var update = mods.PrepareArchiveAsync(CreateBundleZip("Library update", ("SharedLib", "1.3")), CancellationToken.None).GetAwaiter().GetResult())
+        Assert(mods.Replacement(update)?.Key == libraryKey, "A library update still replaces its own package beside bundled copies");
+    mods.Remove(bundled.Key);
+    mods.Remove(libraryKey);
+    Assert(ModLibrary.NewerVersion("v1.10", "1.9") && !ModLibrary.NewerVersion("1.0", "1.0.0") && !ModLibrary.NewerVersion("beta", "1.0"),
+        "Module versions compare numerically");
     Reject(() => mods.PrepareArchiveAsync(CreateModZip("Bad mod", "../invalid", "bad"), CancellationToken.None).GetAwaiter().GetResult());
     var workshopZip = CreateModZip("Workshop asset", "WorkshopMod", "workshop");
     using (var preparedWorkshop = mods.PrepareDownloadAsync("Workshop listing", (stage, _) =>
