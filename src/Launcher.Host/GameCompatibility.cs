@@ -134,6 +134,7 @@ internal static class GameCompatibility
         {
             try { GameSession.ObserveMainMenu(__instance, godot); }
             catch (Exception error) { HostDiagnostics.Error("observe game main menu", error); }
+            UseSensorLandscape(godot);
             try { GameParticles.Install(__instance, godot); }
             catch (Exception error)
             {
@@ -165,6 +166,28 @@ internal static class GameCompatibility
         {
             GameRenderWarmup.Extended = options.ExtendedWarmup;
             GameRenderWarmup.MainMenuReady(__instance, godot);
+        }
+    }
+
+    // The game's desktop project settings lock the screen to one landscape
+    // direction. Follow the iPad between both landscape directions instead.
+    static void UseSensorLandscape(Assembly godot)
+    {
+        try
+        {
+            var display = godot.GetType("Godot.DisplayServer", throwOnError: true)!;
+            var orientationType = godot.GetType("Godot.DisplayServer+ScreenOrientation", throwOnError: true)!;
+            var set = display.GetMethods(BindingFlags.Public | BindingFlags.Static).Single(method =>
+                method.Name == "ScreenSetOrientation" && method.GetParameters() is [var first, ..] &&
+                first.ParameterType == orientationType);
+            var arguments = set.GetParameters().Select(parameter => parameter.ParameterType == orientationType
+                ? Enum.Parse(orientationType, "SensorLandscape") : parameter.DefaultValue).ToArray();
+            set.Invoke(null, arguments);
+            HostDiagnostics.Stage("game screen follows both landscape orientations");
+        }
+        catch (Exception error)
+        {
+            HostDiagnostics.Error("set game landscape orientation", error is TargetInvocationException { InnerException: { } cause } ? cause : error);
         }
     }
 
