@@ -484,10 +484,10 @@ try
     Assert(mods.List().Count == 2 && mods.Modules(bundled.Key).Single(module => module.Module.Id == "SharedLib").Enabled == false &&
         mods.Modules(libraryKey).Single().Enabled == true && mods.Modules(bundled.Key).Single(module => module.Module.Id == "BundleMain").Enabled == true,
         "An older bundled copy of an installed module is installed disabled");
-    using (var newer = mods.PrepareArchiveAsync(CreateBundleZip("Newer bundle", ("OtherMain", "1.0"), ("SharedLib", "2.0")),
+    using (var newerBundle = mods.PrepareArchiveAsync(CreateBundleZip("Newer bundle", ("OtherMain", "1.0"), ("SharedLib", "2.0")),
         CancellationToken.None).GetAwaiter().GetResult())
     {
-        var other = mods.Install(newer, replace: false, CancellationToken.None);
+        var other = mods.Install(newerBundle, replace: false, CancellationToken.None);
         Assert(mods.Modules(other.Key).Single(module => module.Module.Id == "SharedLib").Enabled == true &&
             mods.Modules(libraryKey).Single().Enabled == false && mods.SharedModuleNotes.Count == 1,
             "A newer bundled copy of a shared module replaces the enabled copy");
