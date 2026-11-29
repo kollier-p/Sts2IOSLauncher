@@ -471,6 +471,9 @@ public static class Entry
     static string RuntimeAdapterDirectory(PayloadStore payloads, string payloadId) =>
         Path.Combine(Path.GetDirectoryName(payloads.Root)!, "RuntimeAdapters", payloadId);
 
+    static string MemoryLimitLabel(GameMemoryLimit mode) =>
+        GameMemory.DescribeLimit(mode);
+
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     public static int BrowseLaunchOptions() => Start("Launch settings", new("settings", "Opening launch settings…"),
         async (payloads, ct) =>
@@ -489,6 +492,7 @@ public static class Entry
                     { null => "Game setting", true => "On", false => "Off" }),
                  new("warmup", "Startup asset preload", preloadMode),
                  new("texture-optimization", "Optimize textures for iPad", currentOptions.OptimizeTextures ? "On" : "Off"),
+                 new("memory", "Game memory limit", MemoryLimitLabel(currentOptions.MemoryLimit)),
                  new("reset", "Restore defaults", "Restore default launch settings")]);
             if (action == "fps")
             {
@@ -522,6 +526,24 @@ public static class Entry
                     [new("yes", "On", "Convert desktop textures once per installed version"),
                      new("no", "Off", "Use the installed textures")]);
                 currentOptions = currentOptions with { OptimizeTextures = value == "yes" };
+            }
+            else if (action == "memory")
+            {
+                var value = await Ask("launch-memory", "Game memory limit", ct,
+                    [new("standard", MemoryLimitLabel(GameMemoryLimit.Standard), "Leaves iPadOS and other apps the most memory"),
+                     new("extended", MemoryLimitLabel(GameMemoryLimit.Extended),
+                         "More room for large mod lists; iPadOS may close background apps"),
+                     new("maximum", MemoryLimitLabel(GameMemoryLimit.Maximum),
+                         "Most room for the game; background apps and tweaks may be closed, and a very full iPad can freeze or respring")]);
+                currentOptions = currentOptions with
+                {
+                    MemoryLimit = value switch
+                    {
+                        "extended" => GameMemoryLimit.Extended,
+                        "maximum" => GameMemoryLimit.Maximum,
+                        _ => GameMemoryLimit.Standard
+                    }
+                };
             }
             else if (action == "reset")
             {
@@ -1621,6 +1643,7 @@ public static class Entry
         }
         HostDiagnostics.Stage($"prepared game runtime adapters in {prepareTimer.ElapsedMilliseconds} ms");
         launchOptions = OptionsStore(payloads).Load();
+        GameMemory.RaiseProcessLimit(safeMode ? GameMemoryLimit.Standard : launchOptions.MemoryLimit);
         launchSafeMode = safeMode;
         if (safeMode) launchOptions = new(RenderWarmup: false);
         GameWebDavSync? cloud = null;

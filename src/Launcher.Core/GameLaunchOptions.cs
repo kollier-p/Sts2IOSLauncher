@@ -3,7 +3,11 @@ using System.Text.Json;
 namespace Launcher.Core;
 
 public sealed record GameLaunchOptions(int? FrameLimit = null, bool? TouchAsMouse = null,
-    bool RenderWarmup = true, bool ExtendedWarmup = true, bool OptimizeTextures = true);
+    bool RenderWarmup = true, bool ExtendedWarmup = true, bool OptimizeTextures = true,
+    GameMemoryLimit MemoryLimit = GameMemoryLimit.Standard);
+
+// How much of the iPad's physical memory the game may use before iPadOS ends it.
+public enum GameMemoryLimit { Standard, Extended, Maximum }
 
 public sealed class GameLaunchOptionsStore(string path)
 {
@@ -36,5 +40,6 @@ public sealed class GameLaunchOptionsStore(string path)
         finally { if (File.Exists(temporary)) File.Delete(temporary); }
     }
 
-    static bool Valid(GameLaunchOptions options) => options.FrameLimit is null or 0 or 30 or 60 or 120;
+    static bool Valid(GameLaunchOptions options) => (options.FrameLimit is null or 0 or 30 or 60 or 120) &&
+        Enum.IsDefined(options.MemoryLimit);
 }

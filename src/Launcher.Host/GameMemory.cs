@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using Launcher.Core;
 
 namespace Launcher.Host;
 
@@ -13,8 +14,22 @@ internal static class GameMemory
     const uint SetJetsamTaskLimit = 6;
     const uint MemlimitAttrFatal = 1;
 
-    // Leave this much physical memory to iPadOS, SpringBoard and the GPU driver.
-    const ulong SystemReserve = 768 * MiB;
+    // Physical memory left to iPadOS, SpringBoard, the GPU driver and other
+    // processes. Smaller reserves give the game more room; when the whole system
+    // runs short, iPadOS first ends background apps and daemons.
+    static ulong SystemReserve(GameMemoryLimit mode) => mode switch
+    {
+        GameMemoryLimit.Extended => 512 * MiB,
+        GameMemoryLimit.Maximum => 352 * MiB,
+        _ => 768 * MiB
+    };
+
+    static ulong SharePercent(GameMemoryLimit mode) => mode switch
+    {
+        GameMemoryLimit.Extended => 90,
+        GameMemoryLimit.Maximum => 95,
+        _ => 85
+    };
 
     internal static ulong? AvailableBytes() => OperatingSystem.IsIOS() ? AvailableProcessMemory() : null;
 
@@ -35,18 +50,18 @@ internal static class GameMemory
         public uint IncreaseBytes;
     }
 
-    internal static uint TargetLimitMiB(ulong physicalBytes)
+    internal static uint TargetLimitMiB(ulong physicalBytes, GameMemoryLimit mode = GameMemoryLimit.Standard)
     {
-        if (physicalBytes <= SystemReserve * 2) return 0;
-        ulong byReserve = physicalBytes - SystemReserve;
-        ulong byShare = physicalBytes / 20 * 17;
+        if (physicalBytes <= 1536 * MiB) return 0;
+        ulong byReserve = physicalBytes - SystemReserve(mode);
+        ulong byShare = physicalBytes / 100 * SharePercent(mode);
         return (uint)(Math.Min(byReserve, byShare) / MiB);
     }
 
     // The desktop game keeps far more textures resident than the default iPad
     // jetsam limit allows. TrollStore builds carry the memorystatus and
     // increased-memory-limit entitlements; other installs keep the default.
-    internal static void RaiseProcessLimit()
+    internal static void RaiseProcessLimit(GameMemoryLimit mode = GameMemoryLimit.Standard)
     {
         if (!OperatingSystem.IsIOS()) return;
         try
@@ -56,11 +71,11 @@ internal static class GameMemory
             var current = new MemlimitProperties();
             int read = MemorystatusControl(GetMemlimitProperties, pid, 0, ref current, (nuint)Marshal.SizeOf<MemlimitProperties>());
             int readError = read == 0 ? 0 : Marshal.GetLastPInvokeError();
-            uint target = TargetLimitMiB(PhysicalMemory());
+            uint target = TargetLimitMiB(PhysicalMemory(), mode);
             string currentText = read == 0 ? $"{current.Active} MiB" : $"unknown (errno {readError})";
-            if (target == 0 || (read == 0 && current.Active > 0 && current.Active >= target))
+            if (target == 0 || (read == 0 && current.Active > 0 && current.Active == target))
             {
-                HostDiagnostics.Stage($"iPad memory limit {currentText}, headroom {before / MiB} MiB (no change needed)");
+                HostDiagnostics.Stage($"iPad memory limit {currentText} ({mode}), headroom {before / MiB} MiB (no change needed)");
                 return;
             }
 
@@ -81,7 +96,7 @@ internal static class GameMemory
             }
             ulong after = AvailableProcessMemory();
             HostDiagnostics.Stage(result == 0
-                ? $"raised iPad memory limit from {currentText} to {target} MiB (headroom {before / MiB} → {after / MiB} MiB)"
+                ? $"set iPad memory limit from {currentText} to {target} MiB ({mode}, headroom {before / MiB} → {after / MiB} MiB)"
                 : $"iPad memory limit stays {currentText}, headroom {after / MiB} MiB " +
                   $"(raise to {target} MiB refused, errno {error}; install the TrollStore build for a higher limit)");
         }
@@ -89,6 +104,12 @@ internal static class GameMemory
         {
             HostDiagnostics.Error("raise iPad memory limit", error);
         }
+    }
+
+    internal static string DescribeLimit(GameMemoryLimit mode)
+    {
+        uint target = OperatingSystem.IsIOS() ? TargetLimitMiB(PhysicalMemory(), mode) : 0;
+        return target == 0 ? mode.ToString() : $"{mode} ({target:N0} MB)";
     }
 
     static ulong PhysicalMemory()

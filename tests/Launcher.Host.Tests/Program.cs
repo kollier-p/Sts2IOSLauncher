@@ -183,9 +183,12 @@ Check(Math.Abs(cappedPreprocess(10, 0) - 10.0 / 30) < 1e-9 && Math.Abs(cappedPre
     "GPU particle preprocess is limited to ten simulation steps and short preprocess times are kept");
 var memoryTarget = typeof(Entry).Assembly.GetType("Launcher.Host.GameMemory", throwOnError: true)!
     .GetMethod("TargetLimitMiB", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)!;
-uint targetLimit(ulong bytes) => (uint)memoryTarget.Invoke(null, [bytes])!;
+uint targetLimit(ulong bytes, GameMemoryLimit mode = GameMemoryLimit.Standard) => (uint)memoryTarget.Invoke(null, [bytes, mode])!;
 Check(targetLimit(4096 * mib) == 3328 && targetLimit(6144 * mib) == 5222 && targetLimit(1536 * mib) == 0,
     "The raised iPad memory limit leaves room for the system on 4 GB and 6 GB devices");
+Check(targetLimit(3781 * mib) == 3013 && targetLimit(3781 * mib, GameMemoryLimit.Extended) == 3269 &&
+    targetLimit(3781 * mib, GameMemoryLimit.Maximum) == 3429,
+    "Extended and Maximum memory limits leave less memory to the rest of the iPad");
 
 Check(SteamCloudSaves.LocalPath("%GameInstall%\\modded\\profile2\\saves\\progress.save", false) ==
     "modded/profile2/saves/progress.save", "Steam Auto-Cloud paths preserve modded saves");
