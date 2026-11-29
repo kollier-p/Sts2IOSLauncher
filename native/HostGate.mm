@@ -3,6 +3,7 @@
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <ImageIO/ImageIO.h>
 #import <objc/runtime.h>
+#import <objc/message.h>
 #include <dlfcn.h>
 #include <unistd.h>
 #include <fcntl.h>
@@ -755,16 +756,18 @@ extern "C" __attribute__((visibility("default"),used)) void sts2_game_keyboard_r
     self.forget.hidden=steamAccount==nil;
     self.steamSignIn.enabled=idle;
     self.steamSignIn.hidden=steamAccount!=nil;
-    self.play.enabled=idle && !closed && installed!=nil && profile!=nil;
-    NSString *playTitle=closed?@"Reopen app to play":@"Play installed game";
+    BOOL syncingSaves=gameSyncTask!=UIBackgroundTaskInvalid;
+    // Godot and the loaded game and mod assemblies cannot start a second time
+    // in one process, so after a quit Play closes the app for a fresh launch.
+    self.play.enabled=idle && installed!=nil && profile!=nil && !(closed && syncingSaves);
+    NSString *playTitle=closed?(syncingSaves?@"Saving… then close app to play again":@"Close app to play again"):@"Play installed game";
     UIButtonConfiguration *playStyle=self.play.configuration;
     if(![playStyle.title isEqualToString:playTitle]){
         playStyle.title=playTitle;
         self.play.configuration=playStyle;
     }
-    self.safePlay.enabled=self.play.enabled;
+    self.safePlay.enabled=self.play.enabled && !closed;
     self.safePlay.hidden=closed;
-    BOOL syncingSaves=gameSyncTask!=UIBackgroundTaskInvalid;
     self.snapshots.enabled=self.importSnapshot.enabled=self.webDav.enabled=self.steamCloud.enabled=idle && profile!=nil && !syncingSaves;
     self.mods.enabled=self.importMod.enabled=self.workshop.enabled=self.nexus.enabled=idle && profile!=nil;
     self.diagnostics.enabled=idle;
@@ -884,6 +887,23 @@ extern "C" __attribute__((visibility("default"),used)) void sts2_game_keyboard_r
         [alert addAction:[UIAlertAction actionWithTitle:@"Submit" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *a){submit(weakAlert.textFields.firstObject.text ?: @"");}]];
     }
     [alert addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:^(__unused UIAlertAction *a){cancel();}]];
+    [self presentViewController:alert animated:YES completion:nil];
+}
+- (void)confirmCloseForRelaunch {
+    UIAlertController *alert=[UIAlertController alertControllerWithTitle:@"Close to play again"
+        message:@"The game can start only once per app session. The launcher will close now; open it again from the Home Screen to play with your changes."
+        preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Close launcher" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+        if(gameSyncTask!=UIBackgroundTaskInvalid){[self showError:@"Saves are still syncing. Try again in a moment."];return;}
+        fflush(stdout);
+        fflush(stderr);
+        // Return to the Home Screen first so the exit looks like a normal close.
+        SEL suspend=NSSelectorFromString(@"suspend");
+        if([UIApplication.sharedApplication respondsToSelector:suspend])
+            ((void (*)(id, SEL))objc_msgSend)(UIApplication.sharedApplication, suspend);
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(0.4*NSEC_PER_SEC)),dispatch_get_main_queue(),^{exit(0);});
+    }]];
     [self presentViewController:alert animated:YES completion:nil];
 }
 - (void)showError:(NSString *)message {
@@ -1066,6 +1086,7 @@ extern "C" __attribute__((visibility("default"),used)) void sts2_game_keyboard_r
 }
 - (void)playPressed {
     [self.view endEditing:YES];
+    if(gameState==GameState::Closed){[self confirmCloseForRelaunch];return;}
     if(gameState!=GameState::Ready)return;
     if(prepareGame()!=0)[self showError:@"Another operation is active."];
 }
