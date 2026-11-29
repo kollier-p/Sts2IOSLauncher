@@ -77,6 +77,7 @@ internal static class GameSession
     {
         GameViewDiagnostics.End();
         GameMemoryTrace.End();
+        GameParticles.End();
         GameMenuRetention.Release();
         Interlocked.Increment(ref menuReturnGeneration);
     }

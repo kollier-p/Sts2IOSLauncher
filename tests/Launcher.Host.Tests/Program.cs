@@ -175,6 +175,12 @@ Check(defersPreload("Common", 1636 * mib) && defersPreload("Common", 518 * mib) 
 Check(!defersPreload("Common", 2560 * mib) && !defersPreload("Common", null) &&
     !defersPreload("MainMenuEssentials", 0) && !defersPreload("Combat Room", 0),
     "The memory guard preserves essential and gameplay loads and leaves healthy and unmeasured devices alone");
+var particleCap = typeof(Entry).Assembly.GetType("Launcher.Host.GameParticles", throwOnError: true)!
+    .GetMethod("CappedPreprocess", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)!;
+double cappedPreprocess(double seconds, int fps) => (double)particleCap.Invoke(null, [seconds, fps])!;
+Check(Math.Abs(cappedPreprocess(10, 0) - 10.0 / 30) < 1e-9 && Math.Abs(cappedPreprocess(5, 60) - 10.0 / 60) < 1e-9 &&
+    cappedPreprocess(0.2, 0) == 0.2 && cappedPreprocess(0, 30) == 0,
+    "GPU particle preprocess is limited to ten simulation steps and short preprocess times are kept");
 var memoryTarget = typeof(Entry).Assembly.GetType("Launcher.Host.GameMemory", throwOnError: true)!
     .GetMethod("TargetLimitMiB", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)!;
 uint targetLimit(ulong bytes) => (uint)memoryTarget.Invoke(null, [bytes])!;

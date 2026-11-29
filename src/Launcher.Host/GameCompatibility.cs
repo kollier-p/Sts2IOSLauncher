@@ -134,6 +134,11 @@ internal static class GameCompatibility
         {
             try { GameSession.ObserveMainMenu(__instance, godot); }
             catch (Exception error) { HostDiagnostics.Error("observe game main menu", error); }
+            try { GameParticles.Install(__instance, godot); }
+            catch (Exception error)
+            {
+                HostDiagnostics.Error("cap GPU particle preprocess", error is TargetInvocationException { InnerException: { } cause } ? cause : error);
+            }
         }
         if (options is null) return;
         HostDiagnostics.Stage("applying launch options after the game menu opened");
