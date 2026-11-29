@@ -45,7 +45,7 @@ static Simple releaseGameKeys, reportGameMemoryWarning, prepareGameShutdown, gam
 static KeyCommand sendGameKey;
 static UIBackgroundTaskIdentifier gameSyncTask=UIBackgroundTaskInvalid;
 static NSTimer *gameSyncTimer;
-static Status copyStatus;
+static Status copyStatus, copyWorkshopInstallations;
 
 static NSString *startManagedLauncher(NSString *library, NSString *managed, NSString *frameworks,
                                      NSString *payload, NSString *documents) {
@@ -74,6 +74,7 @@ static NSString *startManagedLauncher(NSString *library, NSString *managed, NSSt
         {"BeginModImport", (void **)&beginModImport},
         {"BrowseWorkshop", (void **)&browseWorkshop},
         {"InstallWorkshopItem", (void **)&installWorkshopItem},
+        {"CopyWorkshopInstallations", (void **)&copyWorkshopInstallations},
         {"BrowseNexus", (void **)&browseNexus},
         {"BrowseLaunchOptions", (void **)&browseLaunchOptions},
         {"BeginGameBackgroundSync", (void **)&beginGameBackgroundSync},
@@ -1050,6 +1051,14 @@ extern "C" __attribute__((visibility("default"),used)) void sts2_game_keyboard_r
         int result=installWorkshopItem(itemId.UTF8String);
         if(result==-1)[gate showError:@"Another operation is active. Wait for it to finish, then try again."];
         return result==0;
+    };
+    pane.installedItems=^NSDictionary<NSString *,NSString *> *{
+        static char buffer[65536];
+        int length=copyWorkshopInstallations?copyWorkshopInstallations(buffer,sizeof(buffer)):-1;
+        if(length<0)return @{};
+        NSData *data=[NSData dataWithBytes:buffer length:(NSUInteger)length];
+        id map=[NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+        return [map isKindOfClass:NSDictionary.class]?map:@{};
     };
     self.workshopWebPane=pane;
     [self attachPane:pane];

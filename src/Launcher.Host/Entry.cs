@@ -1040,6 +1040,30 @@ public static class Entry
         }) ? 0 : -1;
     }
 
+    // Workshop items installed in the active profile, as {"item id": "status"},
+    // for the badges on the embedded Workshop website.
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    public static int CopyWorkshopInstallations(nint buffer, int capacity)
+    {
+        byte[] json;
+        try
+        {
+            var installed = activeProfile is null ? new Dictionary<ulong, string>() : ActiveMods().WorkshopInstallations();
+            json = JsonSerializer.SerializeToUtf8Bytes(installed.ToDictionary(
+                pair => pair.Key.ToString(CultureInfo.InvariantCulture), pair => pair.Value));
+        }
+        catch (Exception error) when (error is IOException or InvalidDataException or JsonException or
+            UnauthorizedAccessException or InvalidOperationException)
+        {
+            HostDiagnostics.Error("list installed Workshop items", error);
+            json = "{}"u8.ToArray();
+        }
+        if (buffer == 0 || capacity <= json.Length) return -json.Length - 1;
+        Marshal.Copy(json, 0, buffer, json.Length);
+        Marshal.WriteByte(buffer, json.Length, 0);
+        return json.Length;
+    }
+
     static string? workshopSection;
     static readonly Choice[] WorkshopSections =
             [new("popular", "Popular", ""),

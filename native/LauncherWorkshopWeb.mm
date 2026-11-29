@@ -15,14 +15,47 @@ static NSString *const LauncherWorkshopScript = @"(function(){"
         "if(m)return m[1];"
         "try{return new URL(location.href).searchParams.get('id');}catch(e){return null;}"
     "}"
+    "window.__sts2Installed=window.__sts2Installed||{};"
+    "var style=document.createElement('style');"
+    "style.textContent='.sts2-badge{position:absolute;top:6px;left:6px;z-index:20;background:#5c7e10;color:#fff;"
+        "font:bold 12px Arial,sans-serif;padding:3px 7px;border-radius:3px;box-shadow:0 1px 4px rgba(0,0,0,.7);pointer-events:none}"
+        ".sts2-tile{outline:3px solid #a4d007!important;outline-offset:-3px;position:relative}"
+        ".sts2-title-badge{display:inline-block;margin-left:10px;vertical-align:middle;background:#5c7e10;color:#fff;"
+        "font:bold 13px Arial,sans-serif;padding:3px 8px;border-radius:3px}';"
+    "(document.head||document.documentElement).appendChild(style);"
+    "function linkId(a){var m=(a.getAttribute('href')||'').match(/filedetails\\/?\\?(?:[^#]*&)?id=(\\d+)/);return m?m[1]:null;}"
     "function relabel(){"
+        "var map=window.__sts2Installed;"
         "document.querySelectorAll(selector).forEach(function(el){"
-            "if(el.dataset.sts2)return;el.dataset.sts2='1';"
+            "var id=itemId(el);var installed=id&&map[id];"
+            "var label=installed?'Reinstall in launcher':'Install in launcher';"
+            "if(el.dataset.sts2===label)return;el.dataset.sts2=label;"
             "var text=el.querySelector('.subscribeText')||el.querySelector('span');"
-            "if(text)text.textContent='Install in launcher';"
+            "if(text)text.textContent=label;"
             "el.title='Download this item into the STS2 Launcher';"
         "});"
+        "var seen=new Set();"
+        "document.querySelectorAll('a[href*=\"filedetails\"]').forEach(function(a){"
+            "var id=linkId(a);if(!id)return;"
+            "var tile=a.closest('.workshopItem,.collectionItem,.workshopItemCollection,.workshopBrowseItem');"
+            "if(!tile){if(!a.querySelector('img'))return;tile=a;}"
+            "if(seen.has(tile))return;seen.add(tile);"
+            "var status=map[id];var badge=tile.querySelector('.sts2-badge');"
+            "if(!status){if(badge)badge.remove();tile.classList.remove('sts2-tile');return;}"
+            "tile.classList.add('sts2-tile');"
+            "if(!badge){badge=document.createElement('div');badge.className='sts2-badge';tile.appendChild(badge);}"
+            "badge.textContent='\u2713 '+status;"
+        "});"
+        "var page;try{page=new URL(location.href).searchParams.get('id');}catch(e){}"
+        "var title=document.querySelector('.workshopItemTitle');"
+        "if(title&&page){var tag=title.querySelector('.sts2-title-badge');var status=map[page];"
+            "if(!status){if(tag)tag.remove();}"
+            "else{if(!tag){tag=document.createElement('span');tag.className='sts2-title-badge';title.appendChild(tag);}"
+            "tag.textContent='\u2713 '+status+' in launcher';}}"
     "}"
+    "var pending=false;"
+    "function schedule(){if(pending)return;pending=true;requestAnimationFrame(function(){pending=false;relabel();});}"
+    "window.__sts2SetInstalled=function(map){window.__sts2Installed=map||{};relabel();};"
     "document.addEventListener('click',function(e){"
         "var el=e.target&&e.target.closest?e.target.closest(selector):null;"
         "if(!el)return;var id=itemId(el);if(!id)return;"
@@ -30,7 +63,10 @@ static NSString *const LauncherWorkshopScript = @"(function(){"
         "window.webkit.messageHandlers.sts2Workshop.postMessage(String(id));"
     "},true);"
     "relabel();"
-    "new MutationObserver(relabel).observe(document.documentElement,{childList:true,subtree:true});"
+    "new MutationObserver(function(records){"
+        "for(var i=0;i<records.length;i++){var n=records[i].target;"
+            "if(!(n.classList&&(n.classList.contains('sts2-badge')||n.classList.contains('sts2-title-badge')))){schedule();return;}}"
+    "}).observe(document.documentElement,{childList:true,subtree:true});"
 "})();";
 
 static BOOL launcherSteamHost(NSString *host) {
@@ -43,6 +79,8 @@ static BOOL launcherSteamHost(NSString *host) {
 @interface LauncherWorkshopWeb : UIViewController<WKScriptMessageHandler, WKNavigationDelegate, WKUIDelegate>
 @property(nonatomic,copy) dispatch_block_t close;
 @property(nonatomic,copy) BOOL (^install)(NSString *itemId);
+@property(nonatomic,copy) NSDictionary<NSString *,NSString *> *(^installedItems)(void);
+- (void)refreshInstalled;
 - (void)showStatus:(NSString *)message busy:(BOOL)busy;
 @end
 
@@ -61,6 +99,9 @@ static BOOL launcherSteamHost(NSString *host) {
 @property(nonatomic,strong) UILabel *statusLabel;
 @property(nonatomic,strong) UIActivityIndicatorView *spinner;
 @property(nonatomic,strong) UIButton *backButton,*forwardButton,*installButton;
+@property(nonatomic,strong) UILabel *pageLabel;
+@property(nonatomic,copy) NSDictionary<NSString *,NSString *> *installed;
+@property(nonatomic,assign) BOOL wasBusy;
 @end
 
 @implementation LauncherWorkshopWeb
@@ -121,7 +162,11 @@ static BOOL launcherSteamHost(NSString *host) {
     [self.web addObserver:self forKeyPath:@"URL" options:0 context:nil];
     [self.web addObserver:self forKeyPath:@"loading" options:0 context:nil];
 
-    UIStackView *screen=[[UIStackView alloc] initWithArrangedSubviews:@[bar,self.web]];
+    self.pageLabel=[UILabel new];
+    self.pageLabel.font=[UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline];
+    self.pageLabel.adjustsFontForContentSizeCategory=YES;
+    self.pageLabel.hidden=YES;
+    UIStackView *screen=[[UIStackView alloc] initWithArrangedSubviews:@[bar,self.pageLabel,self.web]];
     screen.axis=UILayoutConstraintAxisVertical;
     screen.spacing=6;
     screen.translatesAutoresizingMaskIntoConstraints=NO;
@@ -146,6 +191,7 @@ static BOOL launcherSteamHost(NSString *host) {
     self.backButton.enabled=self.web.canGoBack;
     self.forwardButton.enabled=self.web.canGoForward;
     self.installButton.enabled=[self pageItemId]!=nil;
+    [self updatePageLabel];
     if([keyPath isEqualToString:@"loading"] && !self.web.loading && !self.statusBusy) [self.spinner stopAnimating];
 }
 
@@ -158,11 +204,43 @@ static BOOL launcherSteamHost(NSString *host) {
     return nil;
 }
 
+// The installed state for the page in view, outside the web content.
+- (void)updatePageLabel {
+    NSString *item=[self pageItemId];
+    NSString *status=item?self.installed[item]:nil;
+    self.pageLabel.hidden=item==nil;
+    if(!item)return;
+    if(status){
+        self.pageLabel.text=[NSString stringWithFormat:@"\u2713 %@ in this launch profile",status];
+        self.pageLabel.textColor=UIColor.systemGreenColor;
+    }else{
+        self.pageLabel.text=@"Not installed in this launch profile";
+        self.pageLabel.textColor=UIColor.secondaryLabelColor;
+    }
+    NSString *title=self.installed[item]?@"Reinstall this item":@"Install this item";
+    UIButtonConfiguration *style=self.installButton.configuration;
+    if(![style.title isEqualToString:title]){style.title=title;self.installButton.configuration=style;}
+}
+
+- (void)refreshInstalled {
+    self.installed=self.installedItems?self.installedItems():@{};
+    [self updatePageLabel];
+    NSData *json=[NSJSONSerialization dataWithJSONObject:self.installed ?: @{} options:0 error:nil];
+    NSString *map=json?[[NSString alloc] initWithData:json encoding:NSUTF8StringEncoding]:@"{}";
+    NSString *script=[NSString stringWithFormat:@"window.__sts2SetInstalled&&window.__sts2SetInstalled(%@)",map];
+    [self.web evaluateJavaScript:script completionHandler:nil];
+}
+
+- (void)webView:(WKWebView *)webView didFinishNavigation:(WKNavigation *)navigation { [self refreshInstalled]; }
+
 - (BOOL)statusBusy { return self.spinner.isAnimating && self.statusLabel.tag==1; }
 
 - (void)showStatus:(NSString *)message busy:(BOOL)busy {
     if(message.length) self.statusLabel.text=message;
     self.statusLabel.tag=busy?1:0;
+    // An install or removal just finished: update the badges.
+    if(self.wasBusy && !busy) [self refreshInstalled];
+    self.wasBusy=busy;
     if(busy)[self.spinner startAnimating];
     else if(!self.web.loading)[self.spinner stopAnimating];
 }
